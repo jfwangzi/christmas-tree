@@ -1357,7 +1357,7 @@ const DB_NAME = "GrandTreeDB_v17_Clean";
                 if(ms){ bgmAudio.src=URL.createObjectURL(ms); if(EXPORTED_DATA) { document.body.addEventListener('click', () => { if(!isMusicPlaying) toggleMusicPlay(); }, { once: true }); } updatePlayBtnUI(false); } 
             } catch(e){console.warn(e);}
             
-            setCamState("idle"); 
+            if(!camStarting&&!camStream&&CAM_STATE==='idle')setCamState('idle'); 
             
             
             setMode('TREE');
@@ -1371,10 +1371,64 @@ const DB_NAME = "GrandTreeDB_v17_Clean";
         window.updateTextConfig=()=> { const k=document.getElementById('font-select').value, l1=document.getElementById('input-line1').value, l2=document.getElementById('input-line2').value, s=document.getElementById('slider-fontsize').value, c=document.getElementById('color-picker').value; localStorage.setItem('v16_text_config',JSON.stringify({fontKey:k,line1:l1,line2:l2,size:s,color:c})); applyTextConfig(k,l1,l2,s,c); };
         function applyTextConfig(k,l1,l2,s,c) { const st=FONT_STYLES[k]||FONT_STYLES['style1']; const t1=document.getElementById('display-line1'), t2=document.getElementById('display-line2'), ct=document.getElementById('title-container'); ct.classList.toggle('default-title',l1==='Merry'&&l2==='Christmas'&&k==='style1'&&Number(s)===100&&c==='#fceea7');ct.style.fontFamily=st.font; t1.innerText=l1; t2.innerText=l2; t1.style.letterSpacing=st.spacing; t2.style.letterSpacing=st.spacing; t1.style.textShadow=st.shadow; t2.style.textShadow=st.shadow; t1.style.textTransform=st.transform; t2.style.textTransform=st.transform; t1.style.color=c; t2.style.color=c; const fk=(window.IS_MOBILE)?0.34:0.48; t1.style.fontSize=(fk*s)+"px"; t2.style.fontSize=(fk*s)+"px"; }
         
-        window.toggleMusicPlay=()=> { if(!bgmAudio.src) return alert("请先上传音乐"); if(isMusicPlaying){ bgmAudio.pause(); isMusicPlaying=false; } else { bgmAudio.play(); isMusicPlaying=true; } updatePlayBtnUI(isMusicPlaying); };
-        window.replayMusic=()=> { if(!bgmAudio.src) return; bgmAudio.currentTime=0; bgmAudio.play(); isMusicPlaying=true; updatePlayBtnUI(true); };
-        window.updateVolume=(v)=> { bgmAudio.volume=v/100; };
-        function updatePlayBtnUI(p) { document.getElementById('play-btn').innerText = p ? "⏸" : "⏯"; }
+        
+// Original 6/8 music-box waltz. The audio context is created only on a user gesture.
+const carolBars17=[
+ [50,57,66, [74,78,81,83,0,81]], [47,54,62,[78,0,74,73,74,0]],
+ [43,50,59,[71,74,79,81,0,79]], [45,52,61,[76,0,73,69,0,0]],
+ [50,57,66,[74,78,81,86,0,85]], [42,49,57,[81,0,78,76,78,0]],
+ [43,50,59,[79,0,76,74,71,73]], [45,52,61,[76,0,0,81,0,0]],
+ [47,54,62,[83,0,81,78,74,78]], [42,49,57,[76,78,81,85,0,81]],
+ [43,50,59,[79,83,86,88,0,86]], [50,57,66,[81,0,0,78,0,76]],
+ [40,47,55,[76,79,83,86,0,83]], [45,52,61,[85,81,76,73,0,76]],
+ [43,50,59,[74,78,79,81,0,73]], [50,57,66,[74,0,0,0,0,0]]
+];
+let musicBox17,boxBus17,boxTimer17,nextBeat17=0,beat17=0;
+function chime17(ctx,bus,note,when,gain,tail,soft=false){
+ const hz=440*Math.pow(2,(note-69)/12);
+ for(const [multiple,level,length] of (soft?[[1,1,1],[2,.14,.68]]:[[1,1,1],[2.006,.20,.46],[3.01,.07,.23]])){
+   const osc=ctx.createOscillator(),g=ctx.createGain();
+   osc.frequency.value=hz*multiple;g.gain.setValueAtTime(.00001,when);
+   g.gain.exponentialRampToValueAtTime(gain*level,when+(soft?.045:.008));g.gain.exponentialRampToValueAtTime(.00001,when+tail*length);
+   osc.connect(g);g.connect(bus);osc.start(when);osc.stop(when+tail*length+.02);
+ }
+}
+function scoreBeat17(ctx,bus,b,t){
+ const k=b%6,[root,fifth,third,line]=carolBars17[Math.floor(b/6)%carolBars17.length];
+ if(k===0||k===3)chime17(ctx,bus,k===0?root:root+12,t,.105,2.3,true);
+ if(k===1||k===4)chime17(ctx,bus,fifth,t,.054,1.45,true);
+ if(k===2||k===5)chime17(ctx,bus,third,t,.038,1.3,true);
+ if(line[k]){chime17(ctx,bus,line[k],t,k===0?.145:.116,1.68);chime17(ctx,bus,line[k],t+.375,.024,1.42)}
+ if(b%24===0)chime17(ctx,bus,line[k]+12,t+.012,.047,2.2);
+}
+function schedule17(){
+ const c=musicBox17;if(!c||c.state!=='running')return;
+ nextBeat17=Math.max(nextBeat17,c.currentTime+.018);
+ while(nextBeat17<c.currentTime+.68){scoreBeat17(c,boxBus17,beat17,nextBeat17);beat17=(beat17+1)%96;nextBeat17+=.25}
+}
+function nowPlaying17(on){
+ isMusicPlaying=on;updatePlayBtnUI(on);
+ const b=document.getElementById('music17');b.textContent=on?'Ⅱ 暂停':'♫ 音乐';b.setAttribute('aria-pressed',String(on));b.title=on?'暂停音乐':(bgmAudio.src?'播放本机音乐':'播放原创八音盒《星落》');
+}
+async function pauseBox17(){
+ clearInterval(boxTimer17);
+ if(musicBox17?.state==='running')await musicBox17.suspend();
+}
+window.toggleMusicPlay=async()=>{
+ try{
+  if(bgmAudio.src){if(bgmAudio.paused)await bgmAudio.play();else bgmAudio.pause();return}
+  if(musicBox17?.state==='running'){await pauseBox17();nowPlaying17(false);return}
+  if(!musicBox17){musicBox17=new (window.AudioContext||window.webkitAudioContext)();boxBus17=musicBox17.createGain();boxBus17.connect(musicBox17.destination);boxBus17.gain.value=Number(document.getElementById('slider-volume').value)/100}
+  await musicBox17.resume();clearInterval(boxTimer17);schedule17();boxTimer17=setInterval(schedule17,125);nowPlaying17(true);
+ }catch(e){notice17('音乐暂时无法播放，请检查浏览器声音权限');nowPlaying17(false)}
+};
+document.getElementById('music17').onclick=window.toggleMusicPlay;
+bgmAudio.onplay=()=>{pauseBox17();nowPlaying17(true)};
+bgmAudio.onpause=()=>{if(musicBox17?.state!=='running')nowPlaying17(false)};
+window.replayMusic=async()=>{if(bgmAudio.src){bgmAudio.currentTime=0;await bgmAudio.play();return}clearInterval(boxTimer17);if(musicBox17)musicBox17.close().catch(()=>{});musicBox17=null;boxBus17=null;beat17=nextBeat17=0;await window.toggleMusicPlay()};
+window.updateVolume=v=>{bgmAudio.volume=v/100;if(boxBus17)boxBus17.gain.setTargetAtTime(v/100,musicBox17.currentTime,.02)};
+window.addEventListener('pagehide',()=>{bgmAudio.pause();pauseBox17();nowPlaying17(false)});
+function updatePlayBtnUI(p) { document.getElementById('play-btn').innerText = p ? "⏸" : "⏯"; }
 
         window.updateRotationSpeed=(v)=> { CONFIG.interaction.rotationSpeed = parseFloat(v); };
         
@@ -1692,6 +1746,8 @@ window.addEventListener('keydown', (e) => {
                             busy: '被其他页面占用', 'no-device': '未找到摄像头', ended: '摄像头已断开', error: '摄像头异常' };
             const msg = document.getElementById('cam-msg');
             if (msg) msg.innerText = detail ? ((names[state] || state) + '：' + detail) : (names[state] || state);
+ if(!['idle','live','requesting'].includes(state)) notice17(detail||names[state]||'请重试');
+ showMode17();
             const btn = document.getElementById('cam-retry');
             if(btn){
               btn.classList.toggle('show',state!=='requesting');
@@ -1715,14 +1771,14 @@ window.addEventListener('keydown', (e) => {
                 camStream = stream;
                 videoElement = document.getElementById('webcam-video');
                 videoElement.srcObject = stream;
-                await videoElement.play().catch(() => {});
+                await videoElement.play();
                 if(!previewLoop){previewLoop=true;renderWebcamPreview();}
                 const track = stream.getVideoTracks()[0];
                 if(track) track.addEventListener('ended',()=>{if(camStream===stream){releaseLens();setCamState('ended')}});
                 setCamState('live');
                 return true;
             } catch (e) {
-                const n = (e && e.name) || '';
+                if(camStream)releaseLens();const n = (e && e.name) || '';
                 if (n === 'NotAllowedError' || n === 'SecurityError' || n === 'PermissionDeniedError') {
                     setCamState('denied', '在地址栏摄像头图标里允许');
                 } else if (n === 'NotReadableError' || n === 'TrackStartError' || n === 'AbortError') {
@@ -1736,12 +1792,13 @@ window.addEventListener('keydown', (e) => {
                 console.warn('camera unavailable', e);
                 return false;
             } finally {
-                camStarting = false;
+                camStarting = false;showMode17();
             }
         }
 
         let previewLoop=false,detectLoop=false,modelLoading=false;
         function releaseLens(){
+    ++run17;clearTimeout(slow17timer);loading17?.abort();loading17=null;modelLoading=false;
           const previous=camStream;camStream=null;
           if(previous)previous.getTracks().forEach(t=>t.stop());
           if(videoElement)videoElement.srcObject=null;
@@ -1749,37 +1806,72 @@ window.addEventListener('keydown', (e) => {
           const c=document.getElementById('webcam-canvas');c.getContext('2d').clearRect(0,0,c.width,c.height);
           setCamState('idle');
         }
-        async function initMediaPipe(){
-          if(modelLoading||camStarting)return;
-          if(camStream){releaseLens();return}
-          if(!await startCamera())return;
-          if(handLandmarker)return;
-          modelLoading=true;
-          const msg=document.getElementById('cam-msg');
-          if(msg)msg.innerText='手势加载中…';
-          try{
-            const getBytes=async name=>{const r=await fetch('./'+name);if(!r.ok)throw Error(name);return new Uint8Array(await r.arrayBuffer())};
- const [api,wasm,model]=await Promise.all([import('./vision.js'),getBytes('vision.wasm'),getBytes('hand.task')]);
- if(!camStream)return;
- const {HandLandmarker,localFactory17}=api.loadVision17();
- const v={wasmLoaderPath:'',wasmBinaryPath:'vision_wasm_internal.wasm'};
-            async function create(delegate){
-               self.ModuleFactory=localFactory17;
-               self.Module={wasmBinary:wasm.slice()};
-               return HandLandmarker.createFromOptions(v,{baseOptions:{modelAssetBuffer:model.slice(),delegate},runningMode:'VIDEO',numHands:1})
-            }
-            try{handLandmarker=await create(low17?'CPU':'GPU')}catch(e){if(low17)throw e;handLandmarker=await create('CPU')}
-            if(!detectLoop){detectLoop=true;predictWebcam()}
-            if(camStream)setCamState('live');
-          }catch(e){
-            console.warn(e);
-            releaseLens();setCamState('error','手势加载失败，可用键盘');
-          }finally{modelLoading=false}
-        }
-        document.getElementById('cam-retry').addEventListener('click',()=>{if(camStream)releaseLens();else initMediaPipe()});
+        let run17=0,loading17=null,slow17timer,failCount17=0,detected17=null;
+function trackText17(text){
+ const label=document.getElementById('cam-msg');
+ if(label)label.textContent=text;
+ if(camStream)document.getElementById('help').textContent=text;
+}
+async function initMediaPipe(){
+ if(camStarting||modelLoading)return;
+ if(camStream){releaseLens();return}
+ if(!await startCamera()||!camStream)return;
+ lvt=-1;lastDetect=0;detected17=null;failCount17=0;
+ if(handLandmarker){trackText17('请将手掌放到画面中');return}
+ const run=++run17;
+ modelLoading=true;
+ const ctl=loading17=new AbortController();
+ let received=0,phase='download';
+ function progress(){
+   if(run!==run17)return;
+   const percent=Math.min(99,Math.floor(received/16508872*100));
+   trackText17('加载手势模型 '+percent+'%');
+   clearTimeout(slow17timer);slow17timer=setTimeout(()=>ctl.abort(),45000)
+ }
+ progress();
+ try{
+  const getBytes=async name=>{
+    const r=await fetch('./'+name,{signal:ctl.signal});
+    if(!r.ok)throw Error(name+' HTTP '+r.status);
+    const reader=r.body?.getReader();
+    if(!reader){let b=new Uint8Array(await r.arrayBuffer());received+=b.length;progress();return b}
+    const size=name==='vision.wasm'?8689767:7819105;
+    let offset=0,buf=new Uint8Array(size);
+    for(;;){let {done,value}=await reader.read();if(done)break;
+      buf.set(value,offset);offset+=value.length;received+=value.length;progress()}
+    if(offset!==size)throw Error(name+' incomplete');return buf;
+  };
+  const [api,wasm,model]=await Promise.all([import('./vision.js?v=1222b'),getBytes('vision.wasm'),getBytes('hand.task')]);
+  if(run!==run17||!camStream)return;
+  clearTimeout(slow17timer);phase='init';trackText17('正在启动手势识别…');
+  const {HandLandmarker,localFactory17}=api.loadVision17();
+  const v={wasmLoaderPath:'',wasmBinaryPath:'vision_wasm_internal.wasm'};
+  function create(delegate){
+    self.ModuleFactory=localFactory17;self.Module={wasmBinary:wasm.slice()};
+    return HandLandmarker.createFromOptions(v,{baseOptions:{modelAssetBuffer:model.slice(),delegate},runningMode:'VIDEO',numHands:1})
+  }
+  let engine;
+  try{engine=await create(low17?'CPU':'GPU')}catch(e){
+    if(low17||run!==run17)throw e;
+    trackText17('正在切换到兼容模式…');engine=await create('CPU')
+  }
+  if(!camStream||run!==run17){engine.close();return}
+  handLandmarker=engine;
+  if(!detectLoop){detectLoop=true;predictWebcam()}
+  if(camStream){setCamState('live');trackText17('请将手掌放到画面中')}
+ }catch(e){
+   if(run===run17){
+     console.warn('hand recognition',e);releaseLens();
+     setCamState('error',phase==='download'?'模型下载中断，请检查网络后重试':'识别引擎启动失败，请在新版 Edge 或 Chrome 中重试')
+   }
+ }finally{
+   if(run===run17){clearTimeout(slow17timer);loading17=null;modelLoading=false}
+ }
+}
+document.getElementById('cam-retry').addEventListener('click',()=>{if(camStream)releaseLens();else initMediaPipe()});
         window.addEventListener('pagehide',releaseLens);
         function renderWebcamPreview(){const c=document.getElementById('webcam-canvas'),x=c.getContext('2d',{willReadFrequently:true});function d(){if(camStream&&videoElement.readyState>=2)x.drawImage(videoElement,0,0,c.width,c.height);requestAnimationFrame(d)}d()}
-        let lvt=-1,lastDetect=0;async function predictWebcam(){if(camStream&&videoElement&&handLandmarker&&videoElement.readyState>=2&&videoElement.currentTime!==lvt){const now=performance.now();if(now-lastDetect>=(IS_MOBILE?70:48)){lastDetect=now;lvt=videoElement.currentTime;try{const r=handLandmarker.detectForVideo(videoElement,now);processGestures(r);refreshHint();document.getElementById('cam-status').classList.toggle('active',r.landmarks.length>0);}catch(e){console.warn(e);}}}requestAnimationFrame(predictWebcam);}
+        let lvt=-1,lastDetect=0;async function predictWebcam(){if(camStream&&videoElement&&handLandmarker&&videoElement.readyState>=2&&videoElement.currentTime!==lvt){const now=performance.now();if(now-lastDetect>=(IS_MOBILE?70:48)){lastDetect=now;lvt=videoElement.currentTime;try{const r=handLandmarker.detectForVideo(videoElement,now);failCount17=0;processGestures(r);refreshHint();if(detected17!==STATE.hand.detected){detected17=STATE.hand.detected;document.getElementById('cam-msg').textContent=detected17?'已识别手掌':'等待手掌';showMode17()}document.getElementById('cam-status').classList.toggle('active',r.landmarks.length>0);}catch(e){if(++failCount17===1)console.warn(e);if(failCount17>=5){try{handLandmarker.close()}catch{}handLandmarker=null;releaseLens();setCamState('error','识别中断，请点击重试手势')}}}}requestAnimationFrame(predictWebcam);}
         function processGestures(r){if(r.landmarks&&r.landmarks.length>0){STATE.hand.detected=true;const lm=r.landmarks[0];STATE.hand.x=(lm[9].x-0.5)*2;STATE.hand.y=(lm[9].y-0.5)*2;const thumb=lm[4],index=lm[8],wrist=lm[0],middle=lm[12];const pd=Math.hypot(thumb.x-index.x,thumb.y-index.y);const od=Math.hypot(middle.x-wrist.x,middle.y-wrist.y);if(STATE.mode==='FOCUS'){if(pd>0.1)setMode('SCATTER');return;}if(pd<0.05&&STATE.mode!=='FOCUS')triggerPhotoGrab();else if(od>0.4)setMode('SCATTER');else if(od<0.2)setMode('TREE');}else STATE.hand.detected=false;}
 
         window.setupEvents=()=>{
@@ -1921,8 +2013,8 @@ if(manualRotateState.x!==0||manualRotateState.y!==0){const s=CONFIG.interaction.
             bind('mb-cam', () => window.toggleCameraDisplay());
             bind('mb-settings', () => { if (window.__sheet) window.__sheet(!window.__sheetOpen); });
 
-            const unlock = () => {
-                if (bgmAudio && bgmAudio.src) bgmAudio.play().then(() => { isMusicPlaying = true; updatePlayBtnUI(true); }).catch(() => {});
+            const unlock = event17 => {
+                if (!document.getElementById('music17').contains(event17.target)&&bgmAudio && bgmAudio.src) bgmAudio.play().then(() => { isMusicPlaying = true; updatePlayBtnUI(true); }).catch(() => {});
                 document.removeEventListener('pointerdown', unlock);
             };
             document.addEventListener('pointerdown', unlock);
@@ -1931,7 +2023,7 @@ if(manualRotateState.x!==0||manualRotateState.y!==0){const s=CONFIG.interaction.
         
 const byId=id=>document.getElementById(id);
 let nt17;
-function notice17(msg){const n=byId('notice');n.textContent=msg;n.style.display='block';clearTimeout(nt17);nt17=setTimeout(()=>n.style.display='none',2900)}
+function notice17(msg){const n=byId('notice');n.textContent=msg;n.style.display='block';clearTimeout(nt17);nt17=setTimeout(()=>n.style.display='none',5200)}
 function sheet17(open){document.body.classList.toggle('settings',open);byId('edit').textContent=open?'收起':'定制';window.__sheet?.(open)}
 byId('left-sidebar').appendChild(document.querySelector('.bottom-left-panel'));
 byId('edit').onclick=()=>sheet17(!document.body.classList.contains('settings'));
@@ -1949,7 +2041,10 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){sheet17(false);docu
 for(const b of document.querySelectorAll('#dock [data-mode]'))b.onclick=()=>{sheet17(false); if(b.dataset.mode==='FOCUS')window.triggerPhotoGrab();else window.setMode(b.dataset.mode)};
 function showMode17(){
  for(const b of document.querySelectorAll('#dock [data-mode]')){const on=b.dataset.mode===STATE.mode;b.classList.toggle('active',on);b.setAttribute('aria-pressed',String(on))}
- byId('hands').textContent=camStream?'关闭手势':camStarting?'连接中':'开启手势';
+ byId('hands').textContent=camStream?'关闭手势':camStarting?'连接中':CAM_STATE==='idle'?'开启手势':'重试手势';
+ if(camStarting&&!camStream){byId('help').textContent='请在浏览器中允许使用摄像头';return}
+ if(camStream&&modelLoading)return;
+ if(camStream&&!STATE.hand.detected){byId('help').textContent='请将手掌放到画面中';return}
  byId('help').textContent=camStream?'张掌散开　·　握拳聚合　·　捏合看贺卡':STATE.mode==='FOCUS'?'轻点「聚合」回到圣诞树':IS_MOBILE?'滑动旋转　·　双指缩放':'拖动旋转　·　按 H 键净屏';
 }
 showMode17();
