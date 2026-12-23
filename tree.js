@@ -1875,7 +1875,7 @@ document.getElementById('cam-retry').addEventListener('click',()=>{if(camStream)
         function processGestures(r){if(r.landmarks&&r.landmarks.length>0){STATE.hand.detected=true;const lm=r.landmarks[0];STATE.hand.x=(lm[9].x-0.5)*2;STATE.hand.y=(lm[9].y-0.5)*2;const thumb=lm[4],index=lm[8],wrist=lm[0],middle=lm[12];const pd=Math.hypot(thumb.x-index.x,thumb.y-index.y);const od=Math.hypot(middle.x-wrist.x,middle.y-wrist.y);if(STATE.mode==='FOCUS'){if(pd>0.1)setMode('SCATTER');return;}if(pd<0.05&&STATE.mode!=='FOCUS')triggerPhotoGrab();else if(od>0.4)setMode('SCATTER');else if(od<0.2)setMode('TREE');}else STATE.hand.detected=false;}
 
         window.setupEvents=()=>{
-            window.addEventListener('resize',()=>{camera.aspect=window.innerWidth/window.innerHeight;camera.updateProjectionMatrix();renderer.setSize(window.innerWidth,window.innerHeight);composer.setSize(window.innerWidth,window.innerHeight)});
+            window.addEventListener('resize',()=>{if(clip?.layout)return;camera.aspect=window.innerWidth/window.innerHeight;camera.updateProjectionMatrix();renderer.setSize(window.innerWidth,window.innerHeight);composer.setSize(window.innerWidth,window.innerHeight)});
             document.getElementById('file-input').addEventListener('change',e=>{Array.from(e.target.files).forEach(f=>{const r=new FileReader();r.onload=ev=>{const i=new Image();i.src=ev.target.result;i.onload=()=>{const id=savePhotoToDB(ev.target.result);createPhotoTexture(ev.target.result,id)}};r.readAsDataURL(f)})});
             document.getElementById('music-input').addEventListener('change',e=>{const f=e.target.files[0];if(f){saveMusicToDB(f);bgmAudio.src=URL.createObjectURL(f);bgmAudio.play().then(()=>{isMusicPlaying=true;updatePlayBtnUI(true)}).catch(console.error)}});
             
@@ -1905,9 +1905,9 @@ window.addEventListener('keydown', (e) => {
         window.clearAllPhotos=()=>{if(confirm("确定要清空所有照片吗？")){clearPhotosDB();particleSystem.filter(p=>p.type==='PHOTO').forEach(p=>photoMeshGroup.remove(p.mesh));particleSystem=particleSystem.filter(p=>p.type!=='PHOTO');window.openDeleteManager()}}
         window.closeDeleteManager=()=>{document.getElementById('delete-manager').classList.add('hidden')}
 
-        function animate() {
-            requestAnimationFrame(animate); const dt=Math.min(clock.getDelta(),0.05); const et=clock.getElapsedTime();
-            if(snowInstancedMesh&&STATE.mode==='TREE'){
+        function animate(timerTick=false) {
+            if(timerTick!==true)requestAnimationFrame(animate);if(clip?.layout){if(clip.fast&&timerTick!==true)return;if(!dueMovie(clip,performance.now()))return}else if(timerTick===true)return; const dt=Math.min(clock.getDelta(),0.05); const et=clock.getElapsedTime();
+            if(!clip?.fast&&snowInstancedMesh&&STATE.mode==='TREE'){
                 snowInstancedMesh.visible=true;
                 for(let i=0;i<CONFIG.snow.count;i++){
                     snowInstancedMesh.getMatrixAt(i,snowDummy.matrix);snowDummy.matrix.decompose(snowDummy.position,snowDummy.quaternion,snowDummy.scale);const d=snowData[i];
@@ -1925,7 +1925,7 @@ if(manualRotateState.x!==0||manualRotateState.y!==0){const s=CONFIG.interaction.
             
             mainGroup.rotation.y=STATE.rotation.y;mainGroup.rotation.x=STATE.rotation.x;const crown=mainGroup.getObjectByName('crown');if(crown){crown.quaternion.copy(mainGroup.quaternion).invert();crown.rotateZ(.08*Math.sin(et*1.6));crown.visible=STATE.mode==='TREE'}
             particleSystem.forEach(p=>p.update(dt,STATE.mode,STATE.focusTarget));
-            if(!flat17)sync17();composer.render();adjust17(performance.now());
+            if(!clip?.fast){if(!flat17)sync17();composer.render()}if(clip?.layout){try{paintMovie(clip,performance.now())}catch(e){console.warn(e);if(clip)failMovie(clip,"录制中断，请检查视频来源")}}else adjust17(performance.now());
         }
         // ================= 移动端运行时 (v17.6.5-m) =================
         const IS_MOBILE = (window.matchMedia && (window.matchMedia('(max-width: 760px)').matches || window.matchMedia('(hover: none) and (pointer: coarse)').matches)) || /Android|iPhone|iPad|iPod|HarmonyOS|Mobile/i.test(navigator.userAgent);
@@ -2013,7 +2013,7 @@ if(manualRotateState.x!==0||manualRotateState.y!==0){const s=CONFIG.interaction.
             bind('mb-cam', () => window.toggleCameraDisplay());
             bind('mb-settings', () => { if (window.__sheet) window.__sheet(!window.__sheetOpen); });
 
-            const unlock = event17 => {
+            const unlock = event17 => {if(event17.target.closest("#movieOpen,#movieSheet")){document.removeEventListener("pointerdown",unlock);return}
                 if (!document.getElementById('music17').contains(event17.target)&&bgmAudio && bgmAudio.src) bgmAudio.play().then(() => { isMusicPlaying = true; updatePlayBtnUI(true); }).catch(() => {});
                 document.removeEventListener('pointerdown', unlock);
             };
@@ -2048,6 +2048,271 @@ function showMode17(){
  byId('help').textContent=camStream?'张掌散开　·　握拳聚合　·　捏合看贺卡':STATE.mode==='FOCUS'?'轻点「聚合」回到圣诞树':IS_MOBILE?'滑动旋转　·　双指缩放':'拖动旋转　·　按 H 键净屏';
 }
 showMode17();
+
+
+function movieSprites(){
+ const list=[];
+ for(const [base,hi,lo,shape] of [
+ ['#ffc346','#ffffdd','#793608','cube'],['#ffe77f','#ffffec','#9d4d0a','ball'],['#145936','#79a980','#011809','cube'],
+ ['#ee2727','#ffd4a2','#600112','ball'],['#ffefbf','#ffffef','#dca544','light'],['#f3db9a','#ffffff','#855639','light'],
+ ['#ffc03c','#fff5a6','#d37200','star'],['#fbd056','#ffe596','#c77110','glow']]){
+  const c=document.createElement('canvas'),size=shape==='star'?320:96;c.width=c.height=size;
+  const g=c.getContext('2d');g.scale(size/96,size/96);g.translate(48,48);
+  const glow=g.createRadialGradient(0,0,1,0,0,48);
+  glow.addColorStop(0,hi);glow.addColorStop(.2,base+'a6');glow.addColorStop(.48,base+'3d');glow.addColorStop(1,base+'00');
+  if(shape!=='cube'){g.fillStyle=glow;g.fillRect(-48,-48,96,96)}
+  if(shape==='star'){
+    g.fillStyle='#ffea84';g.shadowBlur=17;g.shadowColor='#ffc024';g.beginPath();
+    for(let i=0;i<10;i++){const a=i*Math.PI/5-Math.PI/2,r=i%2?9:20;g.lineTo(r*Math.cos(a),r*Math.sin(a))}g.closePath();g.fill()
+  }else if(shape==='cube'){
+    const face=(fill,...pts)=>{g.fillStyle=fill;g.beginPath();for(let i=0;i<pts.length;i+=2)g.lineTo(pts[i],pts[i+1]);g.closePath();g.fill()};
+    face(base,-25,-11,4,-4,4,26,-25,18);face(lo,4,-4,26,-18,26,11,4,26);face(hi,-25,-11,-2,-24,26,-18,4,-4);
+    g.fillStyle=hi+'a0';g.fillRect(-24,-10,2,27)
+  }else if(shape!=='glow'){
+    const rad=shape==='light'?9:23;
+    const f=g.createRadialGradient(-rad*.38,-rad*.45,1,0,0,rad);
+    f.addColorStop(0,'white');f.addColorStop(.22,hi);f.addColorStop(.48,base);f.addColorStop(.82,lo);f.addColorStop(1,base);g.fillStyle=f;g.beginPath();g.arc(0,0,rad,0,Math.PI*2);g.fill()
+  }
+  list.push(c)
+ }
+ return list
+}
+function lightScene(s,now){
+ const g=s.ctx,w=s.w,h=s.h,t=clock.elapsedTime;
+ if(!s.tiles){s.tiles=movieSprites();s.bins=Array.from({length:96},()=>[])}
+ const tiles=s.tiles,bins=s.bins;
+ g.fillStyle='#020409';g.fillRect(0,0,w,h);
+ camera.updateMatrixWorld();mainGroup.updateMatrixWorld();
+ const q=mainGroup.matrixWorld.elements;axis17.set(q[2],q[6],q[10]);
+ projection17.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(mainGroup.matrixWorld);
+ if(STATE.mode==='TREE'){
+   const n=Math.min(CONFIG.snow.count,1000);
+   for(let j=0;j<3;j++){
+    g.fillStyle=['#e3f4ff76','#fff3ccac','#f4f8ffee'][j];
+    const d=h*(.001+j*.001)*CONFIG.snow.sizeBase/.12;
+    for(let i=j;i<n;i+=3){
+     const x=w*((i*.618034+.016*Math.sin(t*.48+i)+1)%1),y=h*((i*.7411+t*.008*CONFIG.snow.speed*(1+i%4))%1);
+     g.fillRect(x,y,d,d)
+    }
+   }
+ }
+ for(const b of bins)b.length=0;
+ for(const p of particleSystem){
+   const scale=p.mesh.scale.x;if(scale<.004)continue;
+   const v=point17.copy(p.mesh.position).applyMatrix4(projection17);
+   if(v.z>1||Math.abs(v.x)>1.6||Math.abs(v.y)>1.6)continue;
+   const z=p.mesh.position.dot(axis17);
+   p.mx=(1+v.x)*w*.5;p.my=(1-v.y)*h*.5;p.md=h*scale/Math.max(6,camera.position.z-z);
+   bins[Math.min(95,Math.max(0,Math.floor(48+z*2)))].push(p)
+ }
+ for(const b of bins)for(const p of b){
+   let x=p.mx,y=p.my,d=p.md;
+   if(p.texture?.image){
+    const im=p.texture.image,r=d*1.55/Math.max(im.width,im.height),a=r*im.width,l=r*im.height;
+    g.fillStyle='#efc878';g.fillRect(x-a/2-3,y-l/2-3,a+6,l+6);g.drawImage(im,x-a/2,y-l/2,a,l);continue
+   }
+   const id=p.mesh.id,type=p.type;
+   const k=p.isDust?5:type==='BOX'?2:type==='RED'?3:type==='GOLD_BOX'?0:type==='CANE'?4:1;
+   const blink=Math.sin(t*2.3+id*7.13);
+   d*=k===5?.55:k===2?1.88:k===0?1.8:k===4?3.4:2.75;
+   if(k===0||k===2){
+     const a=p.mesh.rotation.y*.5+id*.8,cos=Math.cos(a),sin=Math.sin(a);
+     g.setTransform(cos,sin,-sin,cos,x,y);g.drawImage(tiles[k],-d/2,-d/2,d,d);g.resetTransform()
+   }else g.drawImage(tiles[k],x-d/2,y-d/2,d,d);
+   if((k===4||k===1||k===0)&&blink>.83){
+     const size=d*(1+(blink-.8)*3);
+     g.globalAlpha=Math.min(1,(blink-.83)*3);g.drawImage(tiles[7],x-size/2,y-size/2,size,size);g.globalAlpha=1
+   }
+ }
+ if(STATE.mode==='TREE'){
+    const v=point17.copy(star17).applyMatrix4(projection17),x=w*(1+v.x)/2,y=h*(1-v.y)/2,d=h*(.145+.004*Math.sin(t*2));
+    g.drawImage(tiles[6],x-d/2,y-d/2,d,d)
+ }
+}
+
+// Capture the scene plus a pre-rendered greeting. No screen or microphone access.
+const m=id=>byId('movie'+id),movieSheet=m('Sheet'),surfaceMovie=m('Frame'),playback=m('Video');
+let clip=null,previousClip=null,uploadMix=null;
+function movieType(audio){
+ if(!window.MediaRecorder||!surfaceMovie.captureStream)return '';
+ const types=audio?['video/mp4;codecs=avc1.420028,mp4a.40.2','video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp8,opus','video/webm']:['video/mp4;codecs=avc1.420028','video/mp4','video/webm;codecs=vp8','video/webm'];
+ return types.find(t=>MediaRecorder.isTypeSupported(t))||''
+}
+function movieSpec(){
+ const type=movieType(m('Sound').checked);
+ m('Spec').textContent=type?(type.includes('mp4')?'MP4':'WebM')+' · 1080p · 目标 30 帧/秒':'此浏览器不支持内录，请使用新版 Edge 或 Chrome。';
+ m('Start').disabled=!type
+}
+function optionsMovie(){
+ if(clip)return;
+ sheet17(false);playback.pause();
+ m('Settings').hidden=false;m('Result').hidden=true;m('Title').textContent='录一段圣诞树';
+ m('Face').disabled=!camStream;m('Face').checked=false;
+ m('Hint').textContent=(camStream?'勾选后，摄像头画面将出现在右下角。':'如需出镜，请先在主页开启手势。')+'不录麦克风，视频只在本机生成。';
+ movieSpec();if(!movieSheet.open)movieSheet.showModal()
+}
+m('Open').onclick=optionsMovie;m('Again').onclick=optionsMovie;
+m('Sound').onchange=movieSpec;m('Close').onclick=()=>movieSheet.close();
+movieSheet.onclose=()=>playback.pause();
+m('Send').onclick=async()=>{
+ try{await navigator.share({files:[previousClip.file]})}
+ catch(e){if(e.name!=='AbortError')m('Summary').textContent='请保存视频后，从相册选择发布。'}
+};
+function greeting(s){
+ const c=document.createElement('canvas');c.width=s.w;c.height=Math.ceil(s.h*.22);
+ const g=c.getContext('2d'),t=byId('display-line1');
+ const text=[t,byId('display-line2')].map(el=>el.textContent.trim()).filter(Boolean).join(' ');
+ if(!text)return c;
+ const basic=byId('title-container').classList.contains('default-title');
+ const size=basic?(s.tall?128:98):Math.min(135,(parseFloat(getComputedStyle(t).fontSize)||44)*1.9);
+ const face=basic?'"Great Vibes",Georgia,serif':getComputedStyle(t).fontFamily;
+ g.font=size+'px '+face;g.font=Math.floor(size*Math.min(1,s.w*.84/Math.max(1,g.measureText(text).width)))+'px '+face;
+ g.textAlign='center';g.textBaseline='middle';g.fillStyle=basic?'#ffeac1':getComputedStyle(t).color;
+ g.shadowColor='#ffba5382';g.shadowBlur=18;g.fillText(text,s.w/2,s.h*(s.tall?.113:.089),s.w*.87);
+ if(s.tall){
+   const x=s.w/2,y=s.h*.17;g.shadowBlur=7;g.strokeStyle='#eccc8d94';g.lineWidth=1.5;
+   g.beginPath();g.moveTo(x-136,y);g.lineTo(x-25,y);g.moveTo(x+25,y);g.lineTo(x+136,y);g.stroke();
+   g.beginPath();g.moveTo(x,y-15);g.lineTo(x+5,y);g.lineTo(x,y+15);g.lineTo(x-5,y);g.closePath();g.fill()
+ }
+ return c
+}
+function sceneSize(w,h,k){
+ scale17=k;renderer.setPixelRatio(k);renderer.setSize(w,h);composer.setPixelRatio(k);composer.setSize(w,h)
+}
+function dueMovie(s,t){
+ if(t+2<s.next)return false;
+ s.next+=1000/30;if(t-s.next>10)s.next=t+1000/30;
+ return true
+}
+function paintMovie(s,now){
+ const g=s.ctx,w=s.w,h=s.h;
+ if(s.fast)lightScene(s,now);else g.drawImage(renderer.domElement,0,0,w,h);g.drawImage(s.title,0,0);
+ if(s.face&&camStream&&videoElement?.readyState>=2&&videoElement.videoWidth){
+   const pw=s.tall?284:320,ph=pw*.75,x=w-pw-42,y=h-ph-52;
+   const k=Math.max(pw/videoElement.videoWidth,ph/videoElement.videoHeight);
+   g.save();g.beginPath();if(g.roundRect)g.roundRect(x,y,pw,ph,22);else g.rect(x,y,pw,ph);
+   g.lineWidth=5;g.strokeStyle='#f8d69c';g.stroke();g.clip();
+   g.translate(x+pw/2,y+ph/2);g.scale(-k,k);g.drawImage(videoElement,-videoElement.videoWidth/2,-videoElement.videoHeight/2);g.restore()
+ }
+ if(s.state==='count'){
+   const n=Math.ceil((s.until-now)/1000);m('Count').textContent=n>0?String(n):'';
+   if(n<=0)beginMovie(s)
+ }else if(s.state==='run'){
+   const left=Math.min(15,Math.max(0,Math.ceil((s.end-now)/1000)));
+   if(left!==s.left){m('Stop').textContent='00:'+String(left).padStart(2,'0')+' · 结束';s.left=left}
+   if(!left){endMovie();return}
+ }
+ if(s.manualFrames)s.stream.getVideoTracks()[0].requestFrame();++s.frames;
+ if(now-s.since>1050){
+   if(!s.fast&&s.state==="count"&&s.frames*1000/(now-s.since)<26){
+   s.fast=true;s.next=performance.now()+1000/30;
+   s.pump=setInterval(()=>{if(clip===s&&s.layout)animate(true)},8)
+ }
+   s.since=now;s.frames=0
+ }
+}
+async function wireAudio(s){
+ if(!s.audio)return;
+ if(bgmAudio.src){
+   if(!uploadMix){
+     const ctx=new (window.AudioContext||window.webkitAudioContext)();
+     const input=ctx.createMediaElementSource(bgmAudio);input.connect(ctx.destination);uploadMix={ctx,input}
+   }
+   s.ctxAudio=uploadMix.ctx;s.bus=uploadMix.input;
+   await Promise.all([s.ctxAudio.resume(),bgmAudio.play()])
+ }else{
+   if(musicBox17?.state!=='running')await window.toggleMusicPlay();
+   if(musicBox17?.state!=='running')throw Error('music');
+   s.bus=boxBus17;s.ctxAudio=musicBox17
+ }
+ const ctx=s.ctxAudio;s.audioOut=ctx.createMediaStreamDestination();s.fade=ctx.createGain();s.fade.gain.value=0;
+ s.bus.connect(s.fade);s.fade.connect(s.audioOut);s.stream.addTrack(s.audioOut.stream.getAudioTracks()[0])
+}
+function disposeMovie(s){
+ if(s.released)return;s.released=true;clearInterval(s.pump);clearTimeout(s.timer);clearTimeout(s.watchdog);
+ if(clip===s)clip=null;
+ if(s.fade){s.bus.disconnect(s.fade);s.fade.disconnect()}
+ s.stream?.getTracks().forEach(t=>t.stop());
+ if(s.layout){
+   m('Stage').hidden=true;document.body.classList.remove('filming');
+   camera.position.copy(s.pos);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
+   sceneSize(innerWidth,innerHeight,s.oldScale);since17=frames17=slow17=0
+ }
+ surfaceMovie.width=surfaceMovie.height=1;
+ if(s.audio&&!s.wasPlaying){if(bgmAudio.src)bgmAudio.pause();else{pauseBox17();nowPlaying17(false)}}
+}
+function failMovie(s,text){
+ if(s.released)return;
+ if(s.rec){s.rec.onstop=null;if(s.rec.state!=='inactive')s.rec.stop()}
+ disposeMovie(s);notice17(text)
+}
+function beginMovie(s){
+ try{
+   if(s.fade){
+     const g=s.fade.gain,t=s.ctxAudio.currentTime;
+     g.setValueAtTime(0,t);g.linearRampToValueAtTime(1,t+.22);g.setValueAtTime(1,t+14.2);g.linearRampToValueAtTime(0,t+14.98)
+   }
+   s.rec.start();s.state='run';s.start=performance.now();s.end=s.start+15080;m('Stop').textContent='00:15 · 结束';
+   s.timer=setTimeout(()=>{if(clip===s)endMovie()},15080)
+ }catch(e){failMovie(s,'视频编码未能启动，请使用新版 Edge。')}
+}
+function endMovie(){
+ const s=clip;if(!s||s.state==='finish'||s.state==='setup')return;
+ if(s.state==='count'){failMovie(s,'已取消录制');return}
+ s.state='finish';s.duration=(performance.now()-s.start)/1000;
+ clearTimeout(s.timer);m('Stop').textContent='生成中…';
+ s.watchdog=setTimeout(()=>failMovie(s,'生成视频超时，请重新录制'),12000);
+ try{if(s.rec.state!=='inactive')s.rec.stop()}catch(e){failMovie(s,'录制中断，请保持画面在前台')}
+}
+m('Stop').onclick=endMovie;
+document.addEventListener('keydown',e=>{if(clip&&e.key==='Escape')endMovie()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&clip)endMovie()});
+
+function showMovie(s){
+ if(s.released)return;
+ const type=s.rec.mimeType||s.parts[0]?.type||s.type,ext=type.includes('mp4')?'mp4':'webm';
+ const stamp=new Date().toLocaleString('sv-SE').replace(/[^0-9]/g,'');
+ const file=new File(s.parts,'星落成树-'+stamp+'.'+ext,{type:'video/'+ext});
+ disposeMovie(s);
+ if(!file.size){notice17('没有生成视频，请重新录制');return}
+ if(previousClip)URL.revokeObjectURL(previousClip.url);
+ const url=URL.createObjectURL(file);previousClip={file,url};playback.src=url;playback.load();
+ m('Save').href=url;m('Save').download=file.name;
+ let canSend=false;try{canSend=!!navigator.share&&!!navigator.canShare?.({files:[file]})}catch{}
+ m('Send').hidden=!canSend;m('Title').textContent='录制完成';
+ m('Summary').textContent=ext.toUpperCase()+' · '+s.w+' × '+s.h+' · '+Math.round(s.duration||0)+' 秒 · '+(file.size/1048576).toFixed(1)+' MB。'+(ext==='mp4'?'预览满意后，保存到手机即可从相册发朋友圈。':'本浏览器仅支持 WebM，需要 MP4 请换用新版 Edge。');
+ m('Settings').hidden=true;m('Result').hidden=false;
+ if(!movieSheet.open)movieSheet.showModal()
+}
+async function startMovie(){
+ if(clip)return;
+ const tall=movieSheet.querySelector('input[name="format"]:checked').value==='portrait';
+ const audio=m('Sound').checked,type=movieType(audio);
+ if(!type)return;
+ const s={audio,type,tall,face:m('Face').checked&&!!camStream,state:'setup',w:tall?1080:1920,h:tall?1920:1080,oldScale:scale17,pos:camera.position.clone(),frames:0,parts:[],wasPlaying:bgmAudio.src?!bgmAudio.paused:musicBox17?.state==='running'};
+ clip=s;movieSheet.close();
+ try{
+   surfaceMovie.width=s.w;surfaceMovie.height=s.h;
+   s.ctx=surfaceMovie.getContext('2d',{alpha:false,willReadFrequently:true});s.manualFrames=!!window.CanvasCaptureMediaStreamTrack?.prototype?.requestFrame;
+   s.stream=surfaceMovie.captureStream(s.manualFrames?0:60);
+   await wireAudio(s);
+   if(document.hidden)throw Error('hidden');
+   const options={mimeType:type,videoBitsPerSecond:8000000};
+   if(audio)options.audioBitsPerSecond=160000;
+   s.rec=new MediaRecorder(s.stream,options);
+   s.rec.ondataavailable=e=>{if(e.data.size)s.parts.push(e.data)};
+   s.rec.onerror=()=>failMovie(s,'视频编码失败，请关闭其他录屏工具后重试');
+   s.rec.onstop=()=>showMovie(s);
+   s.layout=true;document.body.classList.add('filming');
+   m('Stage').hidden=false;m('Stop').textContent='取消';
+   camera.aspect=s.w/s.h;camera.position.set(0,tall?1.55:.7,tall?61:56);camera.updateProjectionMatrix();
+   s.title=greeting(s);
+   sceneSize(s.w,s.h,IS_MOBILE||low17?.625:scale17<.9?.75:1);
+   s.next=s.since=performance.now();s.until=s.since+3000;s.state='count';
+   m('Count').textContent='3'
+ }catch(e){console.warn('clip',e);failMovie(s,'无法开始录制，请保持网页在前台并尝试新版 Edge')}
+}
+m('Start').onclick=startMovie;
 
 init().catch(e=>{console.error(e);const s=document.querySelector('.loader-text');if(s)s.textContent='未能启动 3D 画面，请用新版 Edge 打开并检查 WebGL 支持。';const a=document.querySelector('.spinner');if(a)a.style.display='none'});
     
