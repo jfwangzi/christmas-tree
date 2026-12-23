@@ -2138,6 +2138,7 @@ function movieType(audio){
  const types=audio?['video/mp4;codecs=avc1.420028,mp4a.40.2','video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp8,opus','video/webm']:['video/mp4;codecs=avc1.420028','video/mp4','video/webm;codecs=vp8','video/webm'];
  return types.find(t=>MediaRecorder.isTypeSupported(t))||''
 }
+const movieSeconds=30;
 function movieSpec(){
  const type=movieType(m('Sound').checked);
  m('Spec').textContent=type?(type.includes('mp4')?'MP4':'WebM')+(palm.active?' · 720p':' · 1080p')+' · 目标 30 帧/秒':'此浏览器不支持内录，请使用新版 Edge 或 Chrome。';
@@ -2151,7 +2152,7 @@ function optionsMovie(){
  m('Hint').textContent=(camStream?'勾选后，摄像头画面将出现在右下角。':'如需出镜，请先在主页开启手势。')+'不录麦克风，视频只在本机生成。';
  m('Face').closest('label').hidden=palm.active;m('PalmLabel').hidden=!palm.active;
  m('Title').textContent=palm.active?'录一段掌心圣诞树':'录一段圣诞树';
- m('Desc').textContent=palm.active?'默认竖屏 · 3 秒倒计时 · 录制 15 秒':'15 秒自动结束，保留祝福文字并隐藏操作按钮。';
+ m('Desc').textContent=palm.active?'默认竖屏 · 3 秒倒计时 · 录制 '+movieSeconds+' 秒':movieSeconds+' 秒自动结束，保留祝福文字并隐藏操作按钮。';
  m('Hint').classList.toggle('palmNotice',palm.active);
  if(palm.active)m('Hint').textContent='将录制全屏摄像头画面和掌心圣诞树。不录麦克风，视频只在本机生成。';
  m('Start').textContent='开始录制';movieSpec();syncPalmMovie();if(!movieSheet.open)movieSheet.showModal()
@@ -2204,7 +2205,7 @@ function paintMovie(s,now){
    const n=Math.ceil((s.until-now)/1000);m('Count').textContent=n>0?String(n):'';
    if(n<=0)beginMovie(s)
  }else if(s.state==='run'){
-   const left=Math.min(15,Math.max(0,Math.ceil((s.end-now)/1000)));
+   const left=Math.min(movieSeconds,Math.max(0,Math.ceil((s.end-now)/1000)));
    if(left!==s.left){m('Stop').textContent='00:'+String(left).padStart(2,'0')+' · 结束';s.left=left}
    if(!left){endMovie();return}
  }
@@ -2256,10 +2257,10 @@ function beginMovie(s){
  try{
    if(s.fade){
      const g=s.fade.gain,t=s.ctxAudio.currentTime;
-     g.setValueAtTime(0,t);g.linearRampToValueAtTime(1,t+.22);g.setValueAtTime(1,t+14.2);g.linearRampToValueAtTime(0,t+14.98)
+     g.setValueAtTime(0,t);g.linearRampToValueAtTime(1,t+.22);g.setValueAtTime(1,t+movieSeconds-.8);g.linearRampToValueAtTime(0,t+movieSeconds-.02)
    }
-   s.rec.start();s.state='run';s.start=performance.now();s.end=s.start+15080;m('Stop').textContent='00:15 · 结束';
-   s.timer=setTimeout(()=>{if(clip===s)endMovie()},15080)
+   s.rec.start();s.state='run';s.start=performance.now();const duration=movieSeconds*1000+80;s.end=s.start+duration;m('Stop').textContent='00:'+movieSeconds+' · 结束';
+   s.timer=setTimeout(()=>{if(clip===s)endMovie()},duration)
  }catch(e){failMovie(s,'视频编码未能启动，请使用新版 Edge。')}
 }
 function endMovie(){
